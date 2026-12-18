@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Virtual Pendulum Laboratory | MicroSet monitor</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;min-height:100%;background:#101922;color:#e1e8ef;font:14px system-ui}body{height:100vh;display:flex;flex-direction:column;padding:12px;gap:10px}header,.row{display:flex;align-items:center;flex-wrap:wrap;gap:9px}header{justify-content:space-between}h1{font-size:19px;margin:0}small,.muted{color:#aebfcc}button,select,input{background:#223542;color:#e1e8ef;border:1px solid #4b6374;border-radius:5px;font:inherit;padding:6px 8px}button{cursor:pointer}button:hover{background:#3b596b}button:disabled,input:disabled{opacity:.45}input[type=number]{width:126px}input[type=range]{flex:1;min-width:80px;accent-color:#8ed4e2}label{display:flex;align-items:center;gap:6px;white-space:nowrap}.controls{display:flex;flex-direction:column;gap:8px;border:1px solid #344a58;background:#182630;padding:10px;border-radius:8px}.cards{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px}.cards div{border:1px solid #344a58;background:#182630;padding:8px;border-radius:6px;min-width:0}.number{display:block;color:#8ee0e9;font:600 clamp(13px,2vw,21px) system-ui;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}.plotbox{position:relative;flex:1;min-height:160px;border:1px solid #344a58;background:#121d26;border-radius:8px;overflow:hidden}canvas{display:block;width:100%;height:100%;position:absolute;inset:0}footer{font-size:12px;line-height:1.5}.status{color:#a3d7e3}.spacer{flex:1}#range{font-variant-numeric:tabular-nums}@media(max-width:570px){.cards{grid-template-columns:repeat(2,minmax(0,1fr))}body{padding:7px;gap:7px}label{white-space:normal}.controls{padding:7px}.number{font-size:15px}} 
+</style></head><body>
+<header><div><h1>MicroSet monitor</h1><small>Virtual Pendulum Laboratory · simulated BDC timing · 0.9.0</small></div><span id="status" class="status" role="status">Connecting…</span></header>
+<div class="controls">
+<div class="row"><label>Center <select id="centerMode"><option value="mean">Visible average</option><option value="target">Target</option></select></label><label>Target (bps) <input type="number" id="target" min="0.000001" max="100" step="any" value="1.000000000" disabled></label><label>± range (bps) <input type="number" id="range" min="0.000000001" max="100" step="any" value="0.001"></label><button id="zoomIn" title="Halve the vertical half-range">Zoom +</button><button id="zoomOut" title="Double the vertical half-range">Zoom −</button><button id="fit">Auto fit</button></div>
+<div class="row"><label>Average (beats) <input type="number" id="avg" min="1" max="1000" step="1" value="1" style="width:76px"></label><label>Time span <select id="span"><option value="30">30 seconds</option><option value="60" selected>1 minute</option><option value="300">5 minutes</option><option value="1800">30 minutes</option><option value="3600">1 hour</option><option value="21600">6 hours</option><option value="86400">24 hours</option><option value="0">Entire run (auto scale)</option></select></label><label><input type="checkbox" id="follow" checked> Follow latest</label><label>Plot style <select id="plotStyle"><option value="line">Line</option><option value="bars" selected>Bars</option></select></label><label><input type="checkbox" id="points" checked> Points</label><span class="spacer"></span><button id="csv">Export beats CSV</button> <button id="mst">Export MicroSet .mst</button></div>
+</div>
+<div class="cards"><div><small>Latest (bps)</small><span id="latest" class="number">—</span></div><div><small>Visible average (bps)</small><span id="mean" class="number">—</span></div><div><small>Visible SD (bps)</small><span id="sd" class="number">—</span></div><div><small>Visible / recorded beats</small><span id="count" class="number">0 / 0</span></div></div>
+<div class="plotbox" id="plotbox"><canvas id="plot" aria-label="Measured beats per second against simulated elapsed time"></canvas></div>
+<div class="row" style="flex-wrap:nowrap;gap:8px"><small>Older</small><input id="scrub" aria-label="Move time window; far right follows live data" type="range" min="0" max="0" step="any" value="0" disabled><small>Live</small></div><div class="row" style="justify-content:space-between"><small id="timePosition">0 s</small><button id="goLive">Return to live</button></div><footer class="muted"><span id="detail">One beat is one BDC-to-BDC interval, in either direction. A seconds pendulum reads 1 bps (0.5 Hz).</span> <span id="clip"></span><br>Average N beats = N ÷ summed beat durations. CSV exports raw retained beats; .mst exports non-overlapping groups using Average N. Environmental readings are recorded at each beat. Timestamps are simulated from run creation. No simulated sensor noise or MicroSet electronics are added. The main laboratory controls the run.</footer>
+<script src="noise.js?v=0.9.0-r1"></script><script src="experiment-tools.js?v=0.9.0-r1"></script><script>
+'use strict';
+const $=id=>document.getElementById(id),MAX=200000;let runId=null,runName='',epoch=NaN,last=null,end=0,total=0,raw=[],currentGap=0,connection='Connecting…',running=false,clippedHistory=false,dirty=true,lastPoll=-1;
+const clamp=(x,a,b)=>Math.max(a,Math.min(b,x)),num=(id,f)=>{const x=+$(id).value;return $(id).value!==''&&Number.isFinite(x)?x:f;},avgCount=()=>clamp(Math.round(num('avg',1)),1,1000),halfRange=()=>clamp(num('range',.001),1e-9,100);
+function reset(packet){runId=packet.runId;runName=packet.runName;epoch=packet.epoch;raw=[];last=null;total=0;currentGap=0;clippedHistory=false;$('scrub').value=0;$('follow').checked=true;dirty=true;}
+function ingest(packet){
+ if(packet.runId!==runId)reset(packet);
+ if(packet.end!==end||packet.running!==running||packet.runName!==runName)dirty=true;
+ end=packet.end;running=packet.running;runName=packet.runName;
+ const z=VFExperiment.appendBeats(packet.crossings,last,currentGap);for(const b of z.rows)raw.push(b);total+=z.rows.length;
+ if(z.last!==last){dirty=true;last=z.last;}currentGap=z.gap;
+ if(raw.length>MAX){raw.splice(0,raw.length-MAX);clippedHistory=true;dirty=true;}
+}
+function poll(){
+ let packet;
+ try{if(!window.opener||window.opener.closed)throw Error('Main laboratory is closed');if(typeof window.opener.VFMicroSetSource!=='function')throw Error('Waiting for main laboratory');packet=window.opener.VFMicroSetSource(runId,last?last.t:null);ingest(packet);const next=packet.error?'Paused · '+packet.error:runName+' · '+(running?'Running':'Paused');if(next!==connection){connection=next;dirty=true;}}
+ catch(e){const next='Disconnected · '+e.message;if(next!==connection){connection=next;dirty=true;}}
+ if(dirty)draw();
+}
+function averaged(n){
+ let out=[],sum=0,first=0;
+ for(let i=0;i<raw.length;i++){let b=raw[i];if(i===0||b.gap!==raw[i-1].gap){sum=0;first=i;}sum+=b.dt;if(i-first>=n)sum-=raw[i-n].dt;if(i-first+1>=n)out.push({t:b.t,bps:n/sum,dir:b.dir,gap:b.gap});}
+ return out;
+}
+// Strip-chart pages have a fixed time scale. Fill left to right; when
+// the newest measurement reaches the right edge, shift half a page.
+// Whole-run mode doubles its scale only when a page is full.
+function viewport(){
+ const requested=+$('span').value,latest=raw.length?raw.at(-1).t:0,oldest=clippedHistory&&raw.length?Math.max(0,raw[0].t-raw[0].dt):0;
+ const span=requested>0?requested:60*Math.pow(2,Math.max(0,Math.floor(Math.log2(Math.max(1,(latest-oldest)/60)))+(latest-oldest>=60?1:0)));
+ const half=span/2,liveLo=requested>0?Math.max(oldest,Math.floor(latest/half-1)*half,0):oldest;
+ return {span,liveLo,oldest,latest};
+}
+function bounds(){
+ const {span,liveLo,oldest,latest}=viewport(),lo=$('follow').checked?liveLo:clamp(num('scrub',liveLo),oldest,liveLo);
+ return {lo,hi:lo+span,liveLo,oldest,latest};
+}
+function view(){
+ let all=averaged(avgCount()),{lo,hi,liveLo,oldest,latest}=bounds(),visible=all.filter(x=>x.t>=lo-1e-8&&x.t<=hi+1e-8),mean=visible.length?visible.reduce((a,x)=>a+x.bps,0)/visible.length:NaN;
+ let sd=visible.length?Math.sqrt(visible.reduce((a,x)=>a+(x.bps-mean)**2,0)/visible.length):NaN;
+ const target=clamp(num('target',1),1e-6,100),center=$('centerMode').value==='mean'&&Number.isFinite(mean)?mean:target;
+ return{all,visible,lo,hi,liveLo,oldest,latest,mean,sd,center};
+}
+function timeFmt(s){if(s>=86400)return(s/86400).toFixed(3)+' d';if(s>=3600)return(s/3600).toFixed(3)+' h';if(s>=60)return(s/60).toFixed(2)+' min';return s.toFixed(s<10?2:1)+' s';}
+function fmt(x){return Number.isFinite(x)?x.toFixed(9):'—';}
+function draw(){
+ dirty=false;const v=view(),range=halfRange(),bars=$('plotStyle').value==='bars',cv=$('plot'),rect=$('plotbox').getBoundingClientRect(),w=Math.max(1,rect.width),h=Math.max(1,rect.height),dpr=window.devicePixelRatio||1;
+ $('status').textContent=connection;$('points').disabled=bars;$('target').disabled=$('centerMode').value!=='target';const scrub=$('scrub');scrub.min=v.oldest;scrub.max=v.liveLo;scrub.disabled=v.liveLo<=v.oldest+1e-9;scrub.value=v.lo;$('goLive').disabled=$('follow').checked;$('timePosition').textContent=timeFmt(v.lo)+' – '+timeFmt(v.hi)+'  ·  '+($('follow').checked?'Following live data':'Browsing history')+'  ·  Latest beat '+timeFmt(v.latest);
+ $('latest').textContent=fmt(v.all.at(-1)?.bps);$('mean').textContent=fmt(v.mean);$('sd').textContent=Number.isFinite(v.sd)?v.sd.toExponential(3):'—';$('count').textContent=v.visible.length.toLocaleString()+' / '+total.toLocaleString();
+ let off=0;for(let p of v.visible)if(Math.abs(p.bps-v.center)>range)off++;
+ $('clip').textContent=(off?' '+off.toLocaleString()+' visible-time points outside vertical range. Use Auto fit or Zoom −.':'')+(clippedHistory?' Monitor retains the latest '+MAX.toLocaleString()+' beat records.':'');
+ $('detail').textContent='Center '+fmt(v.center)+' bps · ±'+range.toPrecision(4)+' bps · '+avgCount()+'-beat average · simulated time. '+(bars?'Bar tops are measured values; base is the lower plot limit. ':'')+'A seconds pendulum = 1 bps (0.5 Hz).';
+ cv.width=Math.round(w*dpr);cv.height=Math.round(h*dpr);const g=cv.getContext('2d');g.scale(dpr,dpr);
+ const L=w<440?104:117,R=Math.max(L+1,w-14),T=23,B=Math.max(T+1,h-46),xspan=Math.max(v.hi-v.lo,1e-6),X=t=>L+(t-v.lo)/xspan*(R-L),Y=b=>T+(v.center+range-b)/(2*range)*(B-T);
+ g.font='11px system-ui';g.lineWidth=1;const digits=clamp(Math.ceil(-Math.log10(range))+2,4,12);
+ for(let i=0;i<=8;i++){let y=T+(B-T)*i/8;g.strokeStyle=i===4?'#648a9a':'#304653';g.setLineDash(i===4?[5,4]:[]);g.beginPath();g.moveTo(L,y);g.lineTo(R,y);g.stroke();g.setLineDash([]);g.fillStyle='#b6c8d5';g.textAlign='right';g.fillText((v.center+range*(1-i/4)).toFixed(digits),L-7,y+4);}
+ for(let i=0;i<=5;i++){let x=L+(R-L)*i/5;g.strokeStyle='#304653';g.beginPath();g.moveTo(x,T);g.lineTo(x,B);g.stroke();g.fillStyle='#b6c8d5';g.textAlign='center';g.fillText(timeFmt(v.lo+xspan*i/5),x,B+16);}
+ g.fillStyle='#b6c8d5';g.textAlign='left';g.fillText('Beats per second',L,14);g.textAlign='center';g.fillText('Simulated elapsed time',(L+R)/2,h-8);
+ if(!v.visible.length){g.fillStyle='#aebfcc';g.textAlign='center';g.fillText('Waiting for measured beat intervals / averaging window',(L+R)/2,(T+B)/2);return;}
+ g.save();g.beginPath();g.rect(L,T,R-L,B-T);g.clip();g.strokeStyle='#4099ef';g.fillStyle='#4099ef';g.lineWidth=1.1;
+ // Both styles use precisely the same data, axis and averaging. Bars rise from
+ // the lower plot bound, not zero; a point below the bound has no visible bar.
+ const color=()=> '#4099ef';
+ if(bars){
+  for(let i=0;i<v.visible.length;i++){
+   const p=v.visible[i],x=X(p.t),y=Y(p.bps);
+   if(y>=B)continue;
+   const prev=i>0&&v.visible[i-1].gap===p.gap?X(v.visible[i-1].t):null;
+   const next=i+1<v.visible.length&&v.visible[i+1].gap===p.gap?X(v.visible[i+1].t):null;
+   const spacing=Math.min(prev===null?Infinity:x-prev,next===null?Infinity:next-x);
+   const width=Math.max(1,Math.min(16,Number.isFinite(spacing)?spacing*.8:6));
+   g.fillStyle=color(p);const top=Math.max(T,y);g.fillRect(x-width/2,top,width,B-top);
+  }
+ }else{
+  // Retain every visible point, including dense vertical excursions.
+  g.beginPath();let prev=null;for(const p of v.visible){let x=X(p.t),y=Y(p.bps);if(!prev||prev.gap!==p.gap)g.moveTo(x,y);else g.lineTo(x,y);prev=p;}g.stroke();
+  if($('points').checked&&v.visible.length<Math.max(1000,w*3)){for(const p of v.visible){g.fillStyle=color(p);g.beginPath();g.arc(X(p.t),Y(p.bps),2.2,0,2*Math.PI);g.fill();}}
+ }
+ g.restore();
+}
+function setRange(x){$('range').value=clamp(x,1e-9,100).toPrecision(8);dirty=true;draw();}
+$('zoomIn').onclick=()=>setRange(halfRange()/2);$('zoomOut').onclick=()=>setRange(halfRange()*2);
+$('fit').onclick=()=>{const v=view();if(!v.visible.length)return;let max=0;for(let p of v.visible)max=Math.max(max,Math.abs(p.bps-v.center));setRange(Math.max(1e-9,max*1.12));};
+for(let id of ['centerMode','target','range','avg','span','follow','plotStyle','points'])$(id).onchange=()=>{if(id==='avg')$('avg').value=avgCount();if(id==='range')$('range').value=halfRange();if(id==='span'&&$('follow').checked)$('scrub').value=viewport().liveLo;dirty=true;draw();};
+function browse(){const v=viewport(),position=num('scrub',v.liveLo);$('follow').checked=position>=v.liveLo-1e-8;dirty=true;draw();}
+$('scrub').oninput=browse;$('scrub').onchange=browse;$('goLive').onclick=()=>{$('follow').checked=true;dirty=true;draw();};
+function exportBeats(kind){
+ if(!raw.length){$('status').textContent='No complete measured beats to export yet.';return;}
+ try{if(!Number.isFinite(epoch))throw Error('Run timestamp unavailable.');const n=kind==='mst'?avgCount():1;
+  const data=(kind==='mst'?VFExperiment.mst:VFExperiment.csv)(raw,epoch,n),url=URL.createObjectURL(new Blob([data],{type:kind==='mst'?'text/plain':'text/csv'})),link=document.createElement('a');
+  link.href=url;link.download='microset-'+(runName||'run').replace(/[^a-z0-9_-]/gi,'_')+'-beats.'+kind;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+  $('status').textContent='Exported '+VFExperiment.groupedBeats(raw,n).length.toLocaleString()+' records'+(clippedHistory?' (retained monitor data; full-run export is in Experiments & data).':'.');
+ }catch(e){$('status').textContent=e.message;}
+}
+$('csv').onclick=()=>exportBeats('csv');$('mst').onclick=()=>exportBeats('mst');
+window.addEventListener('resize',()=>{dirty=true;draw();});if(typeof ResizeObserver!=='undefined')new ResizeObserver(()=>{dirty=true;draw();}).observe($('plotbox'));
+setInterval(poll,350);poll();
+</script></body></html>

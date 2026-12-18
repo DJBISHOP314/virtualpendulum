@@ -1,0 +1,19 @@
+name = "fedchenko-interpreter"
+main = "worker.mjs"
+compatibility_date = "2026-12-01"
+
+[vars]
+VF_MONTHLY_TOTAL_DOLLARS = "100"
+
+[[durable_objects.bindings]]
+name = "VF_LEDGER"
+class_name = "UsageLedger"
+
+[[migrations]]
+tag = "pilot-v1"
+new_sqlite_classes = ["UsageLedger"]
+
+[[ratelimits]]
+name = "VF_LIMIT"
+namespace_id = "1001"
+simple = { limit = 15, period = 60 }
