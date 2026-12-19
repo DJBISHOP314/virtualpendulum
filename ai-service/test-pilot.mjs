@@ -99,3 +99,9 @@ test('per-user request rate and safe admin HTML',async()=>{
  assert.equal(results.filter(r=>r.status===200).length,15);assert.equal(results.filter(r=>r.status===429).length,1);
  const res=await worker.fetch(new Request('https://pilot.example/admin'),x.env);assert.equal(res.status,200);assert(res.headers.get('Content-Security-Policy').includes("frame-ancestors 'none'"));const page=await res.text();assert(page.includes('Administrator access code'));assert(!page.includes(adminCode));assert(!page.includes(x.env.OPENAI_API_KEY));
 });
+test('one invite and one monthly allowance for all three labs, VTL uses its own mechanical prompt',async()=>mocked(async calls=>{
+ const x=setup(),a=await x.invite('Shared tester');
+ for(const laboratory of ['VPL','VFL','VTL'])assert.equal((await x.request(a.token,'/interpret',{request:'plan a test',context:{laboratory}})).status,200);
+ assert.equal(calls(),3);const u=await (await x.request(a.token,'/usage')).json();
+ assert.equal(u.usage.spent,3*usageCost(usage));assert.equal(u.usage.cap,USER_LIMIT);assert.equal(u.usage.available,USER_LIMIT-3*usageCost(usage));
+},(_,options)=>{const r=JSON.parse(options.body),lab=JSON.parse(r.input).context.laboratory;if(lab==='VTL'){assert.match(r.instructions,/Virtual Tekippe Laboratory/);assert.match(r.instructions,/doubleWeight/);assert.match(r.instructions,/Torr/);}else assert.match(r.instructions,/Virtual Pendulum Laboratory/);return mockResult();}));
