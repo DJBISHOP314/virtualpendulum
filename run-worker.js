@@ -1,7 +1,7 @@
 /* Long integrations in a dedicated worker. Emits completed chunks; the page can stop
    the worker at any time and retain the last fully committed chunk. */
 'use strict';
-importScripts('noise.js?v=0.9.0-r1','physics.js?v=0.9.0-r1','experiment-tools.js?v=0.9.0-r1');
+importScripts('noise.js?v=0.9.1-r1','physics.js?v=0.9.1-r1','experiment-tools.js?v=0.9.1-r1');
 const E=VFPhysical,X=VFExperiment;
 self.onmessage=({data:{run:r,target}})=>{
  lastPost=r.end;let sent=r.segments.length,replaceIndex=-1,archives=[];

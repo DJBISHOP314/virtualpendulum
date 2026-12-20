@@ -130,3 +130,19 @@ assert.equal(ev("vfVoice.localPlan('calculate Allan deviation')[0].key"),'noiseA
 ev("vfVoice.applyPlan(vfVoice.localPlan('set noise seed to 123'))");assert.equal(ev("readP().noiseSeed"),123);
 ev("vfVoice.applyPlan(vfVoice.localPlan('set torque spectrum to pink'))");assert.equal(ev("readP().torqueKind"),1);
 console.log('PASS noise page voice commands and parameter controls');
+// Suspension controls and calibration must travel through the same live segments as other edits.
+ev("$('defaults').click();");
+assert.equal(ev("readP().lossMode"),0);
+ev("vfVoice.applyPlan(vfVoice.localPlan('set suspension loss mode to calculated'));vfVoice.applyPlan(vfVoice.localPlan('set material q to 5000'));vfVoice.applyPlan(vfVoice.localPlan('set strip thickness to 0.15 mm'));");
+assert.equal(ev('readP().lossMode'),1);assert.equal(ev('readP().suspThickness'),.15);
+ev("vfVoice.applyPlan(vfVoice.localPlan('set suspension loss mode to measured'));vfVoice.applyPlan(vfVoice.localPlan('set measured total q to 100000'));vfVoice.applyPlan(vfVoice.localPlan('set reference pressure to 0 torr'));vfVoice.applyPlan(vfVoice.localPlan('set reference humidity to 0 percent'));vfVoice.applyPlan(vfVoice.localPlan('calibrate residual q'));");
+assert.equal(ev('readP().lossMode'),2);assert.ok(Math.abs(ev('readP().measuredResidualQ')-100000)<.01);
+ev("vfVoice.applyPlan(vfVoice.localPlan('set pressure to 4 torr'));");
+assert.ok(Math.abs(ev('readP().measuredResidualQ')-100000)<.01);
+assert.ok(ev("validP((()=>{let p=defaults();for(const k of Object.keys(VFPhysical.lossDefaults))delete p[k];return p})())"));
+ev("$('measuredTotalQ').value=1000000;$('measuredPressure').value=1013.25;$('calibrateQ').click()");
+assert.match(ev("$('lossCalibrationMsg').textContent"),/No positive residual/);
+assert.ok(Math.abs(ev('readP().measuredResidualQ')-100000)<.01);
+ev("$('defaults').click()");
+assert.equal(ev('readP().lossMode'),0);
+console.log('PASS suspension modes, voice + units, retained calibration, rejection, legacy defaults and reset.');

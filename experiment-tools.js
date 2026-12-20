@@ -1,7 +1,7 @@
 /* Shared timed perturbation and MicroSet export helpers. No DOM dependencies. */
 (function(root){
 'use strict';
-const excluded=new Set(['amp','bobMaterial','rodMaterial','bobShape',...Object.keys(root.VPLNoise?.defs??{})]);
+const excluded=new Set(['amp','bobMaterial','rodMaterial','bobShape','lossMode','suspMaterial','suspBendMethod','suspLeaves','measuredTotalQ','measuredPressure','measuredTemp','measuredRH','measuredAmp','measuredResidualQ',...Object.keys(root.VPLNoise?.defs??{})]);
 const isParameter=(defs,key)=>Object.hasOwn(defs,key)&&!excluded.has(key);
 const normalGravity=(latitude,height=0)=>{
  if(!Number.isFinite(latitude)||Math.abs(latitude)>90||!Number.isFinite(height)||height< -500||height>10000)throw Error('Latitude must be −90…90° and elevation −500…10,000 m.');

@@ -1,4 +1,4 @@
-/* Virtual Pendulum Laboratory physical pendulum engine, 0.9.0. SI internally.
+/* Virtual Pendulum Laboratory physical pendulum engine, 0.9.1. SI internally.
    Numerical RK4, pulse-edge aligned; cubic Hermite waveform interpolation.
    Model: rigid composite pendulum, uniform bob/rod temperature, approximate
    harmonic unsteady hydrodynamic impedance, molecular transition, finite-Re drag, generalized suspension. */
@@ -9,7 +9,29 @@ const PI=Math.PI,TAU=2*PI,D=PI/180,G=9.80665;
 const bobMaterials=[['Brass',8500,19e-6],['Lead',11340,29e-6],['Tungsten',19300,4.5e-6],['Steel',7850,11.7e-6],['Aluminum',2700,23e-6],['Invar',8050,1.2e-6],['Fused silica',2200,.55e-6],['Copper',8960,16.7e-6]];
 const rodMaterials=[['Steel',11.7e-6],['Invar',1.2e-6],['Fused silica',.55e-6],['Brass',19e-6],['Aluminum',23e-6],['Tungsten',4.5e-6],['Carbon fiber (nominal axial)',0]];
 const bobShapes=[['Sphere'],['Cylinder, axis along rod'],['Cylinder, axis normal to swing plane'],['Cylinder, axis along motion']];
-const defs={
+// Elastic moduli are editable engineering starting values, NOT material-Q data.
+const suspensionMaterials=[['Phosphor bronze',110],['Beryllium copper',128],['Spring steel',200],['Fused silica',72],['Custom',110]];
+const lossModes=[['Manual'],['Calculated'],['Measured']];
+const bendingMethods=[['Uniform strip bending'],['Specified bending stiffness']];
+const lossDefaults={
+ lossMode:[0,0,2,1,'Suspension loss mode'],
+ suspMaterial:[0,0,4,1,'Suspension material'],
+ suspYoung:[110,1,500,.01,'Young modulus (GPa)'],
+ suspMaterialQ:[5000,10,1e9,'any','Intrinsic material Q (estimate or measured)'],
+ suspBendMethod:[0,0,1,1,'Bending energy model'],
+ suspLeaves:[2,1,32,1,'Identical strips'],
+ suspWidth:[5,.01,200,'any','Strip width (mm)'],
+ suspThickness:[.1,.001,10,'any','Strip thickness (mm)'],
+ suspActiveLength:[10,.01,500,'any','Active bending length (mm)'],
+ suspBendK:[.1,0,1e5,'any','Positive bending-energy stiffness (N·m/rad)'],
+ measuredTotalQ:[15000,10,1e12,'any','Measured total Q'],
+ measuredPressure:[1013.25,0,1200,'any','Reference pressure (hPa)'],
+ measuredTemp:[20,-30,60,'any','Reference temperature (°C)'],
+ measuredRH:[50,0,100,'any','Reference humidity (%)'],
+ measuredAmp:[2,.01,20,'any','Reference semi-arc (°)'],
+ measuredResidualQ:[0,0,1e12,'any','Calibrated residual Q (0 = not calibrated)']
+};
+const defs={...lossDefaults,
  amp:[2,0,20,.01,'Initial / adjusted amplitude (°)'],
  gravity:[9.80665,9,11,'any','Local gravity (m/s²)'],
  length:[.9936,.25,3,.000001,'Length at 20 °C (m)'],
@@ -71,6 +93,23 @@ function atmosphere(p){const T=p.temperature+273.15,pressure=p.pressure*100;
 // Geometry is defined at 20 C; the measured masses are independent inputs.
 // A nominal cylinder is solid with volume mass/density; its diameter follows from aspect ratio.
 // Rod mass includes the full rod. Rod air displacement and drag exclude the section inside the bob.
+function suspensionLoss(p,I,w){
+ const mode=p.lossMode??0, manual=p.suspensionQ??100000, materialQ=p.suspMaterialQ??5000;
+ let bendK=0, b=I*w/manual, equivalentQ=manual, calibrated=false;
+ if(mode===1){
+  // For identical uniform-curvature strips, the angular strain energy is
+  // (1/2) N E (width * thickness^3 / 12) / activeLength * theta^2.
+  // Complex suspensions need their actual positive bending-energy stiffness.
+  bendK=(p.suspBendMethod??0)===1?(p.suspBendK??.1):
+   (p.suspLeaves??2)*(p.suspYoung??110)*1e9*((p.suspWidth??5)*1e-3)*((p.suspThickness??.1)*1e-3)**3/(12*(p.suspActiveLength??10)*1e-3);
+  // Structural loss at the carrier mapped to a narrowband viscous coefficient.
+  // Use positive strain energy, never signed NET K1 (which may cancel).
+  b=bendK/(w*materialQ); equivalentQ=b>0?I*w/b:Infinity;
+ }else if(mode===2&&p.measuredResidualQ>0){
+  equivalentQ=p.measuredResidualQ; b=I*w/equivalentQ; calibrated=true;
+ }
+ return {mode,b,bendK,materialQ,equivalentQ,calibrated,elasticFraction:bendK/(I*w*w)};
+}
 function model(p,T,Ts=T,creepLog=0,extension=0,frequencyHint=0){
  const [_,density,ab]=bobMaterials[p.bobMaterial],ar=rodMaterials[p.rodMaterial][1],sr=1+ar*(T-20),sb=1+ab*(T-20),L=p.length*sr+extension,M=p.bobMass,V0=M/density,shape=p.bobShape??0,aspect=p.bobAspect??3.5;
  const R=(shape===0?Math.cbrt(3*V0/(4*PI)):Math.cbrt(V0/(2*PI*aspect)))*sb,H=shape===0?2*R:2*R*aspect,V=V0*sb**3;
@@ -100,7 +139,8 @@ function model(p,T,Ts=T,creepLog=0,extension=0,frequencyHint=0){
 
  if(!(K+ks[0]>0&&I>0&&Number.isFinite(w)&&L>0&&lr+extension>0))throw Error('Unstable suspension or invalid pendulum geometry: net relaxed linear stiffness must be positive.');
  const slip=D=>{if(!rho||D<=0)return 0;const kn=2*lambda/D;return 1/(1+kn*(1.257+.4*Math.exp(-1.1/Math.max(kn,1e-30))))};
- return {L,R,H,V,A,I,K,w,gas,ks,dk,storage,rt,Ts,creepLog,extension,b:I*w/p.suspensionQ,rho,mu,ar,ab,sr,sb,Ib,Ir,bobAdded,rodAdded,rodPoints,d,lr,shape,endOn,slipBob:slip(2*R),slipRod:slip(d),bobDragScale:(p.bobDrag??100)/100,rodDragScale:(p.rodDrag??100)/100};
+ const suspension=suspensionLoss(p,I,w);
+ return {L,R,H,V,A,I,K,w,gas,ks,dk,storage,rt,Ts,creepLog,extension,b:suspension.b,suspension,rho,mu,ar,ab,sr,sb,Ib,Ir,bobAdded,rodAdded,rodPoints,d,lr,shape,endOn,slipBob:slip(2*R),slipRod:slip(d),bobDragScale:(p.bobDrag??100)/100,rodDragScale:(p.rodDrag??100)/100};
 }
 // Linear gas impedance. Sphere: exact harmonic unsteady Stokes in unbounded
 // continuum creeping flow. Cylinder bob: volume-equivalent sphere with
@@ -323,11 +363,29 @@ function tuneDrive(p,amplitude=p.amp,creepLog=0,extension=0){
  if(Math.abs(res.drift)>Math.max(tolerance*20,amplitude*1e-6))throw Error('Drive tuning did not converge; try a smaller amplitude or simpler pulse timing.');
  return {torque:t,amplitude,estimatedLoss:loss,estimatedWork:workPerMilli*t,drift:res.drift,trialAmplitude:res.amp,frequency:res.frequency};
 }
+// Calibrate once, with the same aerodynamic engine and the current geometry.
+ // Reference conditions are independent of the live environment. The residual
+ // is saved, not recalculated every time the user changes pressure.
+function calibrateSuspension(p){
+ const ref={...p,...Object.fromEntries(Object.entries(N.defs).map(([k,v])=>[k,v[0]])),
+  pressure:p.measuredPressure,temperature:p.measuredTemp,humidity:p.measuredRH,amp:p.measuredAmp,
+  drive:false,decay:true,externalTorque:0,vibrationTorque:0,creep:0,stretch:0,lossMode:0,suspensionQ:Infinity};
+ if(!Number.isFinite(p.measuredTotalQ)||p.measuredTotalQ<10||!Number.isFinite(ref.amp)||ref.amp<.01)throw Error('Enter a valid measured total Q and reference semi-arc.');
+ const m=model(ref,ref.temperature),seg={t:0,p:ref,steps:1024};
+ const z=cycles(seg,2.1*TAU/m.w)[0];
+ if(!z||!Number.isFinite(z.energy))throw Error('Could not complete a reference oscillation.');
+ const gasInv=Number.isFinite(z.qGas)?1/z.qGas:0, anInv=Number.isFinite(z.qAnelastic)?1/z.qAnelastic:0;
+ const residualInv=1/p.measuredTotalQ-gasInv-anInv;
+ if(!(residualInv>0))throw Error('Measured Q is at or above the modeled gas/anelastic limit. No positive residual loss can be inferred; check the measurement and gas model.');
+ const residualQ=1/residualInv;
+ if(!(residualQ>=10&&residualQ<=1e12))throw Error('Inferred residual Q is outside the supported range (10 to 1e12); the loss may not be resolved by this measurement.');
+ return {residualQ,gasQ:gasInv?1/gasInv:Infinity,anelasticQ:anInv?1/anInv:Infinity,measuredQ:p.measuredTotalQ};
+}
 function archiveLong(s,end){
  const dt=s.rates?.long;if(!(dt>=60)||end<=s.t)return;
  const rows=[];for(let i=0,t=s.t;t<end-1e-10;i++,t=s.t+i*dt){const z=sample(s,t);rows.push({...z,current:z.torque});}
  s.longData=rows;
 }
-root.VFPhysical={archiveLong,release:s=>caches.delete(s),advanceTo,recentCycles,cachedCycles,tuneDrive,gasImpedance,crossings,precedingCrossing,referenceFrequency,tuneLength,defs,bobMaterials,rodMaterials,bobShapes,atmosphere,model,dragTorque,sample,cycles,initialFrom,state,block:s=>cache(s).cfg.block};
+root.VFPhysical={lossDefaults,lossModes,bendingMethods,suspensionMaterials,calibrateSuspension,suspensionLoss,archiveLong,release:s=>caches.delete(s),advanceTo,recentCycles,cachedCycles,tuneDrive,gasImpedance,crossings,precedingCrossing,referenceFrequency,tuneLength,defs,bobMaterials,rodMaterials,bobShapes,atmosphere,model,dragTorque,sample,cycles,initialFrom,state,block:s=>cache(s).cfg.block};
 })(typeof window!=='undefined'?window:globalThis);
 
