@@ -10,6 +10,14 @@ A browser-based precision pendulum laboratory.
 
 This is the independent public VPL repository. The former /virtualfedchenko/ site is a compatibility entry point. The physics, noise laboratory, saved runs, and voice tools are unchanged. Existing invited AI service URLs and invitation codes are unchanged; the GitHub Pages origin is the same, so there is no need to redeploy or reset the allowance ledger. The `ai-service` directory is reference source for the existing service, not a second deployment.
 
+## Release 0.9.2 — research, long runs and manual
+
+- A current PDF user manual is downloaded directly from the main page; a new Experiments & data shortcut exposes the existing CSV, MicroSet CSV and MST exports.
+- **Research & long runs** opens a separate worker-driven experiment, using the current main controls at a fresh positive BDC. Full ODE accepts signed angle-dependent torque (separate outbound/inbound columns, replace or supplement timed drive), and horizontal base-acceleration time series; CSV templates are built in. Recorded torque is evaluated at RK4 stages, not just as a pulse. This is not a substitute for a coupled escapement with memory/contact state.
+- An **experimental high-Q half-cycle recurrence** uses conservative-period and gas/suspension energy-loss quadrature, interpolation in amplitude squared, and first-order drive work/phase updates. It is restricted to deterministic weak-drive, 0.1–5° swing, Q ≥ 500; it rejects unsupported effects. Environmental records may supply time_s and temperature_C, pressure_hPa and/or humidity_pct, with sample-and-hold and approximate thermal/adiabatic correction. Do not use it as a precision-validated substitute for full RK4. The full ODE research window is limited to one simulated hour; the main laboratory retains its existing extended ODE and environmental replay.
+- Export research results with actual full-cycle time, rate, frequency, amplitude, clock error, environment, Q and complete run input JSON. Long runs are cancellable and capped at 200,000 output samples. The source remains JavaScript, no MATLAB needed.
+- Optimized the phase wrapping in the full ODE without changing its physical equations. The existing kernel/worker/voice/suspension/noise regression tests and new `node test-research.cjs` passed locally. In an independent test machine, a one-year constant-environment nominal recurrence completed in about 21 s. In 120-second comparisons to 2048-step RK4, differences in final rate were about 0.85 ms/day nominal, 1.53 ms/day with unequal pulse centers/widths, 0.45 ms/day in free vacuum decay and 0.81 ms/day at 100% circular-error compensation. These are limited spot checks, not bounds or long-term experimental validation.
+
 ## Release 0.9.1 — suspension-loss modes
 
 - **Manual** (default; existing configurations unchanged): equivalent residual pendulum Q, default 100,000.

@@ -1,6 +1,6 @@
 /* Separate worker for stochastic diagnostics and paired trials. */
 'use strict';
-importScripts('noise.js?v=0.9.1-r1','physics.js?v=0.9.1-r1','experiment-tools.js?v=0.9.1-r1');
+importScripts('noise.js?v=0.9.2-r1','physics.js?v=0.9.2-r1','experiment-tools.js?v=0.9.2-r1');
 const E=VFPhysical,N=VPLNoise,X=VFExperiment;
 const fmt=Number.isFinite;
 function eventsFor(p,events,duration,seedIndex=0){
