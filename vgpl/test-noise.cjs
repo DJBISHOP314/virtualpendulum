@@ -1,0 +1,25 @@
+'use strict';
+const assert=require('node:assert/strict'),fs=require('fs'),vm=require('vm'),path=require('path');
+require('./noise.js');require('./physics.js');require('./experiment-tools.js');
+const E=VFPhysical,N=VPLNoise,X=VFExperiment,nom={...Object.fromEntries(Object.entries(E.defs).map(([k,v])=>[k,v[0]])),drive:true,decay:true};
+const p={...nom,pressure:1013.25,suspensionQ:100000,noiseMatched:1};
+const est=N.estimate(p,E.model(p,20)),zero=N.estimate({...p,pressure:0},E.model({...p,pressure:0},20));
+assert.equal(zero.gasPSD,0);assert.ok(est.gasPSD>0&&est.suspPSD>0);assert.ok(Math.abs(est.gasPSD/(4*1.380649e-23*293.15*est.bGas)-1)<1e-12);
+const freqRatios=[];
+for(let k=0;k<=2;k++){const v=Array.from({length:8192},(_,i)=>N.signal(i,1,k,10,12345,21001));const ps=N.fftPSD(v,1);const lo=ps.filter(([f])=>f>.005&&f<.02).map(x=>x[1]),hi=ps.filter(([f])=>f>.05&&f<.2).map(x=>x[1]),mean=x=>x.reduce((a,b)=>a+b)/x.length;freqRatios.push(mean(lo)/mean(hi));}assert.ok(freqRatios[1]>freqRatios[0]*3&&freqRatios[2]>freqRatios[1]*2);console.log('Spectral ratios',freqRatios);
+const run=q=>({end:60,segments:[{t:0,p:q,referenceHz:.5,steps:512,rates:{raw:.001,cycle:2,long:60}}]});
+let a=run({...p,torqueRMS:.005,torqueKind:1,impulseRMS:2,impulseJitter:1,magneticRMS:.001,seismicRMS:1e-5,shockTorque:.01});
+let b=run({...a.segments[0].p,detectorJitter:100,detectorAmplitude:.01,detectorPosition:.1});let ca=X.crossings(E,a),cb=X.crossings(E,b);
+assert.deepEqual(ca.map(z=>z.t),cb.map(z=>z.t));assert.deepEqual(ca.map(z=>z.t),X.crossings(E,run(a.segments[0].p)).map(z=>z.t));assert.notDeepEqual(ca.map(z=>z.t),X.crossings(E,run({...a.segments[0].p,noiseSeed:2})).map(z=>z.t));
+assert.notDeepEqual(X.appendBeats(ca).rows.map(z=>z.dt),X.appendBeats(cb).rows.map(z=>z.dt));assert.equal(E.sample(a.segments[0],20).angle,E.sample(b.segments[0],20).angle);assert.notEqual(E.sample(b.segments[0],20).angle,E.sample(b.segments[0],20).measuredAngle);
+const clean=run({...nom,noiseMatched:0}),readout=run({...nom,detectorJitter:500});assert.deepEqual(X.crossings(E,clean).map(z=>z.t),X.crossings(E,readout).map(z=>z.t));
+const rr=N.report(cb,.5);assert.ok(rr.cycles>20&&Number.isFinite(rr.sdAmp)&&rr.allan.length>0&&rr.measured[0][1]>rr.allan[0][1]);console.log('True and observed ADEV',rr.allan[0],rr.measured[0]);
+for(const type of ['white','pink','red','telegraph']){let r={end:0,perturbations:[]},q=p;X.scheduleProfile(r,E.defs,'temperature',{type,amplitude:1,interval:1,period:2,seed:123,octaves:10},0,5);for(let t=0;t<=5;t++){const plan=X.boundary(r,E.defs,q,t);q=plan.p;X.applyBoundary(plan);}assert.equal(q.temperature,p.temperature);}
+const ctx=vm.createContext({console,performance,Math,Date,self:null});ctx.self=ctx;ctx.globalThis=ctx;ctx.importScripts=(...files)=>files.forEach(f=>vm.runInContext(fs.readFileSync(path.join(__dirname,f.split('?')[0]),'utf8'),ctx,{filename:f}));
+let reply;ctx.postMessage=m=>{reply=m;};vm.runInContext(fs.readFileSync(path.join(__dirname,'noise-study.js'),'utf8'),ctx,{filename:'noise-study.js'});
+const job={kind:'trial',mode:'pair',p:{...nom,torqueRMS:.003,impulseRMS:1},events:[{key:'temperature',start:0,end:60,profile:{type:'pink',amplitude:.2,interval:5,period:10,seed:123,octaves:10}}],seconds:60,count:2,ref:.5,steps:512,key:'compensation',valueA:0,valueB:100};
+ctx.onmessage({data:job});assert.ok(!reply.error,reply.error);const out=reply.result;assert.equal(out.cases.length,4);assert.equal(out.cases[0].seed,out.cases[1].seed);assert.equal(out.cases[2].seed,out.cases[0].seed+1);assert.ok(out.cases.every(z=>Number.isFinite(z.report.sdRate)&&z.report.allan.length));console.log('Paired trials',out.cases.map(z=>[z.label,z.seed,z.report.sdRate,z.report.allan[0]]));
+ctx.onmessage({data:{...job,valueB:0,count:1}});assert.ok(!reply.error,reply.error);assert.deepEqual(reply.result.cases[0].report.rows,reply.result.cases[1].report.rows);
+ctx.onmessage({data:{...job,mode:'isolate',seconds:40,count:1}});assert.ok(!reply.error,reply.error);assert.ok(reply.result.cases.length>=4);
+ctx.onmessage({data:{kind:'analyze',run:b}});assert.ok(!reply.error,reply.error);assert.ok(reply.result.cases[0].report.cycles>20);
+console.log('PASS noise floor, colors, reproducibility, independent detector, bounded profile restoration, matched pairs, Monte Carlo, isolation and historical diagnostics');

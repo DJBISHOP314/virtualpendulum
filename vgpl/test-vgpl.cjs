@@ -1,0 +1,11 @@
+const assert=require('node:assert/strict');require('./physics.js');const P=VFPhysical;
+const p={...Object.fromEntries(Object.entries(P.defs).map(([k,v])=>[k,v[0]])),...P.vgplNominal,drive:true,decay:true};
+const low=(60-32)*5/9,high=(80-32)*5/9;
+const f=T=>P.referenceFrequency({...p,temperature:T},p.amp,1);
+assert.ok(Math.abs(f(low)-1)<1e-10&&Math.abs(f(high)-1)<1e-10);
+let m=P.model(p,30),h=p.vgplLever/1000;
+assert.ok(Math.abs(m.L-((p.length+h)*(1+2.2e-6*10)-h*(1+23.6e-6*10)))<1e-12);
+let trim=P.model({...p,vgplTrimMass:.02,vgplTrimDiv:1},20);assert.ok(trim.I>P.model(p,20).I);assert.ok(Math.abs(trim.trimL-p.vgplTrimPosition-.0254/1200)<1e-12);
+let s={t:0,p,referenceHz:1,steps:512};let z=P.cycles(s,30).at(-1);assert.ok(Math.abs(z.amp-2)<.001);assert.ok(Math.abs(z.f-1)<1e-5);
+let z2=P.tuneCompensation({...p,vgplLever:20,length:.23},1,low,high);assert.ok(Math.abs(z2.lever-p.vgplLever)<.0001);
+console.log('PASS: VGPL nominal endpoint calibration, compensating thermal geometry, trim motion and stable drive.');
